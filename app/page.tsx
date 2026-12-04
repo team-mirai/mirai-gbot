@@ -79,6 +79,7 @@ export default function Home() {
   const [fontSize, setFontSize] = useState<FontSize>("normal");
   const [easyJapanese, setEasyJapanese] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLInputElement>(null);
 
   // 振り仮名の設定はブラウザごとに記憶する（読めない環境でも動作には影響しない）
   useEffect(() => {
@@ -145,6 +146,13 @@ export default function Home() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  // 送信で入力欄から失われたフォーカスを、他の要素に移動していない場合だけ戻す。
+  useEffect(() => {
+    if (inChat && !loading && document.activeElement === document.body) {
+      chatInputRef.current?.focus();
+    }
+  }, [inChat, loading]);
 
   useEffect(() => {
     if (inChat) return;
@@ -220,7 +228,7 @@ export default function Home() {
   }
 
   const brand = (
-    <button type="button" className="brand" onClick={reset} aria-label="mirai-gbot トップに戻る">
+    <button type="button" className="brand" onClick={reset} aria-label="mirai-gbot 行政相談 AI アシスタント トップに戻る">
       <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
         <circle cx="16" cy="16" r="16" fill="currentColor" />
         <path
@@ -475,6 +483,7 @@ export default function Home() {
           </label>
           <input
             id="message-input"
+            ref={chatInputRef}
             className="text-field"
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -488,7 +497,6 @@ export default function Home() {
             disabled={loading}
             autoComplete="off"
             maxLength={2000}
-            autoFocus
           />
           {speech.supported && (
             <button
