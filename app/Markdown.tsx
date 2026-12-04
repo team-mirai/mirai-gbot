@@ -94,13 +94,81 @@ function withBreaks(lines: string[], keyPrefix: string): ReactNode[] {
 type Block =
   | { type: "p"; lines: string[] }
   | { type: "h"; text: string }
-  | { type: "ul" | "ol"; items: string[]; start: number }
+  | ListBlock
   | { type: "quote"; lines: string[] }
   | { type: "code"; text: string }
   | { type: "hr" };
 
-const UL = /^\s*[-*+]\s+(.*)$/;
-const OL = /^\s*(\d+)[.)]\s+(.*)$/;
+type ListBlock = { type: "ul" | "ol"; items: ListItem[]; start: number };
+type ListItem = { parts: ({ type: "text"; lines: string[] } | ListBlock)[] };
+type ListMarker = { type: ListBlock["type"]; indent: number; start: number; text: string };
+
+const LIST_MARKER = /^([ \t]*)(?:[-*+]|(\d+)[.)])[ \t]+(\S.*)$/;
+const HEADING = /^\s*#{1,6}\s+(.*)$/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+
+function indentWidth(spaces: string): number {
+  let width = 0;
+  for (const space of spaces) width += space === "\t" ? 4 - (width % 4) : 1;
+  return width;
+}
+
+function readListMarker(line: string): ListMarker | null {
+  const m = line.match(LIST_MARKER);
+  if (!m) return null; // ストリーミング中のマーカーだけの行では項目を作らない
+  const type = m[2] === undefined ? "ul" : "ol";
+  return { type, indent: indentWidth(m[1]), start: m[2] === undefined ? 1 : Number(m[2]), text: m[3] };
+}
+
+function startsOtherBlock(line: string): boolean {
+  const trimmed = line.trimStart();
+  return trimmed.startsWith("```") || trimmed.startsWith(">") || HEADING.test(line) || RULE.test(line);
+}
+
+function parseLists(lines: string[], i: number) {
+  const lists: ListBlock[] = [];
+  const stack: { indent: number; list: ListBlock; item: ListItem }[] = [];
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      while (i < lines.length && !lines[i].trim()) i++;
+      if (i === lines.length || !readListMarker(lines[i])) break;
+      continue;
+    }
+    if (startsOtherBlock(line)) break;
+
+    const marker = readListMarker(line);
+    if (marker) {
+      // 深いマーカーは直前の li の子。同じ深さで種類が変われば別のリストを作る。
+      while (stack.length) {
+        const top = stack[stack.length - 1];
+        if (top.indent < marker.indent || (top.indent === marker.indent && top.list.type === marker.type)) break;
+        stack.pop();
+      }
+      const frame = stack.at(-1);
+      const item: ListItem = { parts: [{ type: "text", lines: [marker.text] }] };
+      if (frame?.indent === marker.indent) {
+        frame.list.items.push(item);
+        frame.item = item;
+      } else {
+        const list: ListBlock = { type: marker.type, start: marker.start, items: [item] };
+        if (frame) frame.item.parts.push(list);
+        else lists.push(list);
+        stack.push({ indent: marker.indent, list, item });
+      }
+    } else {
+      // 継続行のインデントが戻ったら、親の本文に戻す。
+      const indent = indentWidth(line.match(/^[ \t]*/)?.[0] ?? "");
+      while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+      const { parts } = stack[stack.length - 1].item;
+      const last = parts.at(-1);
+      if (last?.type === "text") last.lines.push(line.trim());
+      else parts.push({ type: "text", lines: [line.trim()] });
+    }
+    i++;
+  }
+  return { lists, next: i };
+}
 
 function parseBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
@@ -120,12 +188,12 @@ function parseBlocks(src: string): Block[] {
       blocks.push({ type: "code", text: body.join("\n") });
       continue;
     }
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+    if (RULE.test(line)) {
       blocks.push({ type: "hr" });
       i++;
       continue;
     }
-    const h = line.match(/^\s*#{1,6}\s+(.*)$/);
+    const h = line.match(HEADING);
     if (h) {
       blocks.push({ type: "h", text: h[1].replace(/\s+#+\s*$/, "") });
       i++;
@@ -138,36 +206,38 @@ function parseBlocks(src: string): Block[] {
       blocks.push({ type: "quote", lines: body });
       continue;
     }
-    const isUl = UL.test(line);
-    const ol = line.match(OL);
-    if (isUl || ol) {
-      const type = isUl ? "ul" : "ol";
-      const re = isUl ? UL : OL;
-      const items: string[] = [];
-      while (i < lines.length && lines[i].trim()) {
-        const m = lines[i].match(re);
-        if (m) items.push(isUl ? m[1] : m[2]);
-        else if (items.length) items[items.length - 1] += "\n" + lines[i].trim(); // 継続行
-        i++;
-        if (i < lines.length && !re.test(lines[i]) && (UL.test(lines[i]) || OL.test(lines[i]))) break;
-      }
-      blocks.push({ type, items, start: ol ? Number(ol[1]) : 1 });
+    if (readListMarker(line)) {
+      const { lists, next } = parseLists(lines, i);
+      for (const list of lists) blocks.push(list);
+      i = next;
       continue;
     }
     const body: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !UL.test(lines[i]) &&
-      !OL.test(lines[i]) &&
-      !/^\s*#{1,6}\s/.test(lines[i]) &&
-      !lines[i].trimStart().startsWith("```") &&
-      !lines[i].trimStart().startsWith(">")
+      !readListMarker(lines[i]) &&
+      !startsOtherBlock(lines[i])
     )
       body.push(lines[i++]);
     blocks.push({ type: "p", lines: body });
   }
   return blocks;
+}
+
+function MarkdownList({ list }: { list: ListBlock }) {
+  const items = list.items.map((item, i) => (
+    <li key={i}>
+      {item.parts.map((part, j) =>
+        part.type === "text" ? (
+          <Fragment key={j}>{withBreaks(part.lines, "")}</Fragment>
+        ) : (
+          <MarkdownList key={j} list={part} />
+        ),
+      )}
+    </li>
+  ));
+  return list.type === "ol" ? <ol start={list.start}>{items}</ol> : <ul>{items}</ul>;
 }
 
 export function Markdown({ text }: { text: string }) {
@@ -185,21 +255,8 @@ export function Markdown({ text }: { text: string }) {
               </p>
             );
           case "ul":
-            return (
-              <ul key={i}>
-                {b.items.map((it, j) => (
-                  <li key={j}>{withBreaks(it.split("\n"), `${k}${j}-`)}</li>
-                ))}
-              </ul>
-            );
           case "ol":
-            return (
-              <ol key={i} start={b.start}>
-                {b.items.map((it, j) => (
-                  <li key={j}>{withBreaks(it.split("\n"), `${k}${j}-`)}</li>
-                ))}
-              </ol>
-            );
+            return <MarkdownList key={i} list={b} />;
           case "quote":
             return <blockquote key={i}>{withBreaks(b.lines, k)}</blockquote>;
           case "code":

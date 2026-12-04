@@ -12,6 +12,14 @@ npm run dev
 
 http://localhost:3000 を開きます。
 
+## Markdown の回帰テスト
+
+依存関係のインストール後、リポジトリのルートで実行します。開発サーバーや API キーは不要です。
+
+```bash
+./node_modules/.bin/tsc -p tests && node --test .next/markdown-tests/tests/markdown.test.js
+```
+
 ## Vercel にデプロイ
 
 1. Vercel ダッシュボードで **Add New → Project** からこの GitHub リポジトリを Import
