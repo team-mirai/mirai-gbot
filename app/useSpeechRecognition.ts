@@ -61,10 +61,17 @@ export function useSpeechRecognition(onTranscript: (text: string) => void) {
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
 
+  const abort = useCallback(() => {
+    const recognition = recognitionRef.current;
+    // abort() に伴うイベントが届く前に、このインスタンスを無効化する
+    recognitionRef.current = null;
+    recognition?.abort();
+  }, []);
+
   useEffect(() => {
     setSupported(getSpeechRecognition() !== null);
-    return () => recognitionRef.current?.abort();
-  }, []);
+    return abort;
+  }, [abort]);
 
   const start = useCallback(() => {
     const Ctor = getSpeechRecognition();
@@ -76,6 +83,7 @@ export function useSpeechRecognition(onTranscript: (text: string) => void) {
     recognition.interimResults = true;
 
     recognition.onresult = (e) => {
+      if (recognitionRef.current !== recognition) return;
       let text = "";
       for (let i = 0; i < e.results.length; i++) {
         text += e.results[i][0]?.transcript ?? "";
@@ -83,21 +91,26 @@ export function useSpeechRecognition(onTranscript: (text: string) => void) {
       onTranscriptRef.current(text);
     };
     recognition.onerror = (e) => {
+      if (recognitionRef.current !== recognition) return;
       // 無音・ユーザーによる中断はエラー表示しない
       if (e.error === "no-speech" || e.error === "aborted") return;
       setError(ERROR_MESSAGES[e.error] ?? "音声入力でエラーが発生しました。");
     };
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       setListening(false);
     };
 
     setError(null);
+    recognitionRef.current = recognition;
+    setListening(true);
     try {
       recognition.start();
-      recognitionRef.current = recognition;
-      setListening(true);
     } catch {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      setListening(false);
       setError("音声入力を開始できませんでした。");
     }
   }, []);
@@ -106,13 +119,12 @@ export function useSpeechRecognition(onTranscript: (text: string) => void) {
     recognitionRef.current?.stop();
   }, []);
 
-  // 認識結果を破棄して中断する（送信時など）
+  // 認識結果を破棄して中断する（手入力・送信時など）
   const cancel = useCallback(() => {
-    const recognition = recognitionRef.current;
-    if (!recognition) return;
-    recognition.onresult = null;
-    recognition.abort();
-  }, []);
+    if (!recognitionRef.current) return;
+    setListening(false);
+    abort();
+  }, [abort]);
 
   return { supported, listening, error, start, stop, cancel };
 }

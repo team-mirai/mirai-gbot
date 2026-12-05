@@ -101,6 +101,11 @@ export default function Home() {
     setInput(voiceBaseRef.current + transcript);
   });
 
+  function changeInputManually(value: string) {
+    speech.cancel();
+    setInput(value);
+  }
+
   function toggleVoiceInput() {
     if (speech.listening) {
       speech.stop();
@@ -342,7 +347,7 @@ export default function Home() {
                   id="ask-input"
                   className="text-field ask-field"
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => changeInputManually(e.target.value)}
                   placeholder={
                     speech.listening ? "お話しください…" : `例：${EXAMPLE_QUESTIONS[exampleIndex]}`
                   }
@@ -477,7 +482,7 @@ export default function Home() {
             id="message-input"
             className="text-field"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => changeInputManually(e.target.value)}
             placeholder={
               speech.listening
                 ? "お話しください…"
