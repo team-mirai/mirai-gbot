@@ -31,8 +31,9 @@ function splitTrailing(url: string): [string, string] {
   return [body, trail];
 }
 
+// 裸の URL のパスやクエリでは Unicode の文字を許し、「。」や「、」で区切る。
 const INLINE =
-  /(`[^`\n]+`)|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%()\[\]]+)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])/g;
+  /(`[^`\n]+`)|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/[A-Za-z0-9\-._~:@!$&*+,;=%()\[\]]+(?:[/?#][\p{L}\p{M}\p{N}\-._~:/?#@!$&*+,;=%()\[\]]*)?)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])/gu;
 
 function renderInline(text: string, keyPrefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
