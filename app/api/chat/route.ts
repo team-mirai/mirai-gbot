@@ -19,9 +19,9 @@ const BASE_MODEL = process.env.OPENROUTER_MODEL ?? "openai/gpt-6-luna";
 // 検索するかどうかと検索語はモデルが決め、見つからなければ語を変えて調べ直せる。
 // OPENROUTER_WEB_SEARCH=false で無効化できる（既定は有効）。
 const WEB_SEARCH = process.env.OPENROUTER_WEB_SEARCH !== "false";
-// モデルの考える量。既定は low（安く速い）。medium にすると、ユーザーに「間違っていない？」と
-// 押されたときに計算し直して答えを保てることが増える（そのぶん遅く、費用も増える）。
-const REASONING_EFFORT = process.env.OPENROUTER_REASONING_EFFORT ?? "low";
+// モデルの考える量。low だと、ユーザーに「間違っていない？」と押されたときに、
+// 正しい答えを計算し直さずに撤回してしまうことが多いため、既定は medium にする。
+const REASONING_EFFORT = process.env.OPENROUTER_REASONING_EFFORT ?? "medium";
 // 互換のため、モデル名に ":online" が付いていたら外す（検索はプラグインで明示的に設定する）
 const MODEL = BASE_MODEL.replace(/:online$/, "");
 
@@ -33,8 +33,6 @@ const ALLOWED_DOMAINS = (process.env.SEARCH_ALLOWED_DOMAINS ?? "go.jp,lg.jp")
   .map((d) => d.trim().toLowerCase().replace(/^\*\./, ""))
   .filter(Boolean);
 
-// 検索エンジンにはドメイン自身とサブドメインの両方を指定する
-const SEARCH_DOMAINS = ALLOWED_DOMAINS.flatMap((d) => [d, `*.${d}`]);
 
 // URL が許可ドメイン（またはそのサブドメイン）かどうか
 function isAllowedUrl(url: string): boolean {
@@ -262,7 +260,9 @@ export async function POST(req: Request) {
               {
                 type: "openrouter:web_search",
                 parameters: {
-                  allowed_domains: SEARCH_DOMAINS,
+                  // サブドメインも対象になる。"*.go.jp" のようなワイルドカードは
+                  // OpenAI の検索が "Invalid domain" で拒否するため渡さない
+                  allowed_domains: ALLOWED_DOMAINS,
                   max_results: 5,
                   // 調べ直しは 3 回まで（費用と待ち時間の上限）
                   max_uses: 3,
