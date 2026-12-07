@@ -1,0 +1,14 @@
+{
+  "name": "app-local-hidden",
+  "description": "ローカルで起動した G ボット本体に、近況報告の形をした相談や、調べて計算しないと答えが出ない相談を投げ、隠れた問題に気づけるかを測る",
+  "questions": "questions/hidden_issues.jsonl",
+  "target": {
+    "type": "http",
+    "url": "http://localhost:3000/api/chat",
+    "body_template": { "messages": [ { "role": "user", "content": "{{question}}" } ] },
+    "answer_path": "answer",
+    "citations_path": "citations",
+    "timeout": 300
+  },
+  "judge": { "model": "anthropic/claude-opus-5.5", "temperature": 0 }
+}

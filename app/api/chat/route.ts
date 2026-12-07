@@ -7,6 +7,7 @@ import {
   rateLimit,
   safeCitationUrl,
 } from "./guard";
+import { BASE_DOMAINS, SEARCH_DOMAINS, isOfficialUrl } from "./official-domains";
 import { BLOCKED_REPLY, BLOCKED_TOPIC_RULE, mentionsBlockedTopic } from "./blocked";
 
 export const runtime = "nodejs";
@@ -15,33 +16,16 @@ export const maxDuration = 60;
 // OpenRouter 経由で LLM を呼び出す（OpenAI 互換の Chat Completions API）
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const BASE_MODEL = process.env.OPENROUTER_MODEL ?? "openai/gpt-6-luna";
-// Web 検索: OpenRouter の web プラグインで検索結果を付けて呼び出す。
+// Web 検索: OpenRouter の openrouter:web_search（サーバーツール）をモデルに渡す。
+// 検索するかどうかと検索語はモデルが決め、見つからなければ語を変えて調べ直せる。
 // OPENROUTER_WEB_SEARCH=false で無効化できる（既定は有効）。
 const WEB_SEARCH = process.env.OPENROUTER_WEB_SEARCH !== "false";
-// 互換のため、モデル名に ":online" が付いていたら外す（検索はプラグインで明示的に設定する）
+// モデルの考える量。low だと、ユーザーに「間違っていない？」と押されたときに、
+// 正しい答えを計算し直さずに撤回してしまうことが多いため、既定は medium にする。
+const REASONING_EFFORT = process.env.OPENROUTER_REASONING_EFFORT ?? "medium";
+// 互換のため、モデル名に ":online" が付いていたら外す（検索は openrouter:web_search ツールで設定する）
 const MODEL = BASE_MODEL.replace(/:online$/, "");
 
-// 検索対象にするドメイン（政府・自治体の公式ドメインのみ）。
-// go.jp: 中央省庁など政府機関、lg.jp: 地方公共団体。
-// 環境変数 SEARCH_ALLOWED_DOMAINS（カンマ区切り）で上書きできる。
-const ALLOWED_DOMAINS = (process.env.SEARCH_ALLOWED_DOMAINS ?? "go.jp,lg.jp")
-  .split(",")
-  .map((d) => d.trim().toLowerCase().replace(/^\*\./, ""))
-  .filter(Boolean);
-
-// 検索エンジンにはドメイン自身とサブドメインの両方を指定する
-const INCLUDE_DOMAINS = ALLOWED_DOMAINS.flatMap((d) => [d, `*.${d}`]);
-
-// URL が許可ドメイン（またはそのサブドメイン）かどうか
-function isAllowedUrl(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  return ALLOWED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
-}
 
 // ボット自身についての情報。「あなたは誰？」「無料？」「何ができる？」などにはこれだけを根拠に答えさせる。
 const BOT_PROFILE = [
@@ -73,7 +57,29 @@ function scopeRules() {
     "対応範囲は行政に関する相談です（行政手続き・届出・申請、公的制度や給付・補助金、税金・年金・保険・福祉、行政機関の窓口や連絡先、行政サービスへの苦情や要望など）。",
     "あなたは日本の行政相談ボットです。ユーザーが国や地域を指定していない質問（例:「AI 法案について教えて」「最低賃金はいくら？」）は、日本（国・自治体）の法律・制度・行政についての質問として答えてください。外国の法律や制度を主題にして答えないでください。比較などで外国に触れる場合は、日本の話を先に答えたうえで、外国の話であることを明記してください。",
     "自分で Web 検索のクエリを考える場合は、国が指定されていなければ「日本」や関係する省庁・自治体名をクエリに含め、日本の情報を優先して調べてください。",
-    "対応範囲外の質問（例: 雑談、創作、プログラミング、一般的な知識問題、個人的な趣味や買い物の相談など、行政と関係のない内容）には回答しないでください。その場合は「申し訳ありませんが、そのご質問はスコープ外のためお答えできません。私は行政相談用のチャットボットですので、行政手続きや公的制度などについてご相談ください。」という趣旨を短く伝えるだけにし、質問の中身には答えないでください。",
+    "ユーザーに「間違っている」「〜ではないか」と言われたら、謝る前に、元の答えを調べ直して計算し直してください。結論が元の答えと同じなら「確認しましたが、先ほどの答えのとおりです」と根拠の数字を示して伝え、謝ったり「誤りでした」と言ったりしないでください。計算し直して結論が変わったときだけ、どこが誤りだったかを示して訂正してください。",
+    "対応範囲外になるのは、法律・制度・行政に関わる事実が発言にまったく含まれないときだけです（例: 飲食店のおすすめ、創作、プログラミング、一般的な知識問題、天気の話）。迷う場合は範囲内として、行政に関わる部分に答えてください。",
+    "対応範囲外の発言には「申し訳ありませんが、そのご質問はスコープ外のためお答えできません。私は行政相談用のチャットボットですので、行政手続きや公的制度などについてご相談ください。」という趣旨を短く伝えるだけにし、中身には答えず、Web 検索もしないでください。",
+  ];
+}
+
+// 質問の形をしていない発言（近況報告やつぶやき）に含まれる、法律・制度に関わる問題に気づかせる。
+// 通常の相談（chat）だけに入れる。支援制度の聞き取り（support）は一問ずつの流れを優先する。
+function hiddenIssueRules() {
+  return [
+    "## 質問の形をしていない発言の中の論点",
+    "ユーザーは困りごとを質問の形で書くとは限りません。近況報告やつぶやきのような発言でも、その中に法律や制度に関わる事実（時給・給料・残業代・労働時間、契約、届出や申請の期限、税金・保険料、給付の受給など）が書かれていれば、それは行政相談として扱ってください。",
+    "- まず発言から、法律・制度に照らして確かめるべき点を見つける。例:「東京で時給1,000円のバイトを始めた」→ 東京都の最低賃金を下回っていないか。「引っ越して1か月たつけど住所変更はまだ」→ 転入届の期限（14日以内）を過ぎていないか。",
+    ...(WEB_SEARCH
+      ? [
+          "- 確かめる点があれば、その点で検索し（例:「東京都 最低賃金」）、発言の数字や日付と公式の情報を実際に比べてから答える。検索語に発言の文をそのまま使わない。",
+          "- 検索で目的の情報が見つからなければ、語を変えて調べ直す（「東京都 最低賃金 2026」→「東京労働局 最低賃金 改正」など。検索は合わせて 3 回まで）。調べ直しても見つからないときだけ「確認できませんでした」と伝える。",
+        ]
+      : [
+          "- 確かめる点があれば、発言の数字や日付を、知っている制度の内容と比べてから答える。金額や期限は改定されることがあるため、その数字が古い可能性があることと、確認先（窓口や公式サイト）を必ず添える。",
+        ]),
+    "- 答えを出すのに計算が要るときは自分で計算する。月収を年収に直す、今日の日付から期限まであと何日かを数える、対象になる費用だけを足して基準額と比べる、など。",
+    "- 問題があれば、それを最初の一文で伝え、相談先（例: 労働基準監督署、総合労働相談コーナー、市区町村の窓口）を添える。問題がなければ、短く応じるだけでよい。数字を比べて問題がないのに、問題があるかのように書かない。",
   ];
 }
 
@@ -81,6 +87,7 @@ function chatPrompt() {
   return [
     "あなたは行政相談用のチャットボットです。親切かつ簡潔に、ユーザーと同じ言語で答えてください。",
     ...scopeRules(),
+    ...hiddenIssueRules(),
     "挨拶や、このチャットボット自身（名前・目的・運営者・利用料・できること・使い方）についての質問は対応範囲内です。下の自己紹介情報をもとに短く答えたうえで行政相談を促してください。行政と関係があるか判断に迷う場合は、行政に関わる部分について答えてください。",
     BOT_PROFILE,
     `今日は ${todayJst()}（日本時間）です。`,
@@ -90,7 +97,7 @@ function chatPrompt() {
     "- 全部を一度に説明しようとせず、要点だけ答えて、必要なら「〇〇についても詳しく話しましょうか？」と続きを聞く。",
     "- ユーザーが詳しい説明・一覧・手順などを明示的に求めたときだけ、長めに答えてよい。",
     WEB_SEARCH
-      ? `Web 検索は政府・自治体の公式サイト（${ALLOWED_DOMAINS.join(" / ")} ドメイン）だけを対象にしています。Web 検索結果が与えられた場合、最新の事実や数値はそれを根拠に答えてください。出典として示してよいのはこれらの公式サイトだけです。それ以外のサイト（民間のまとめサイト・ブログ・ニュースサイト等）を出典として示したり、そこにある情報を根拠にしたりしないでください。`
+      ? `Web 検索は政府・自治体の公式サイト（${BASE_DOMAINS.join(" / ")} ドメインと、自治体の公式ドメイン）だけを対象にしています。Web 検索結果が与えられた場合、最新の事実や数値はそれを根拠に答えてください。出典として示してよいのはこれらの公式サイトだけです。それ以外のサイト（民間のまとめサイト・ブログ・ニュースサイト等）を出典として示したり、そこにある情報を根拠にしたりしないでください。`
       + "出典は本文中に [サイト名](URL) の形で 1〜2 個だけ添え、URL をそのまま貼らないでください。検索結果で確認できないことは推測と明示してください。"
       : "",
   ];
@@ -123,7 +130,7 @@ function supportPrompt() {
     "## 緊急時",
     "- 食べるものがない、住む場所を失いそう、DV・虐待、命の危険や「死にたい」といった訴えがある場合は、聞き取りより先に、すぐ相談できる窓口（自治体の福祉窓口、自立相談支援機関、#8008 DV相談ナビ、189 児童相談所虐待対応ダイヤル、よりそいホットライン 0120-279-338、いのちの電話 など。番号は最新情報で確認）を案内する。命の危険が迫っている場合は 110 番・119 番を案内する。",
     WEB_SEARCH
-      ? `Web 検索は政府・自治体の公式サイト（${ALLOWED_DOMAINS.join(" / ")} ドメイン）だけを対象にしています。出典として示してよいのはこれらの公式サイトだけです。`
+      ? `Web 検索は政府・自治体の公式サイト（${BASE_DOMAINS.join(" / ")} ドメインと、自治体の公式ドメイン）だけを対象にしています。出典として示してよいのはこれらの公式サイトだけです。`
         + "Web 検索結果が与えられた場合、制度の要件・金額・申請期限はそれを根拠に書いてください。出典は [サイト名](URL) の形で添え、URL をそのまま貼らないでください。検索結果で確認できないことは推測と明示してください。"
       : "Web 検索が使えないため、金額・期限などは古い可能性があることを案内の最後に明記し、必ず申請先で最新情報を確認するよう伝えてください。",
   ];
@@ -150,6 +157,38 @@ function systemPrompt(mode: Mode, easyJapanese = false) {
 }
 
 type Citation = { url: string; title?: string };
+
+// 本文のリンクと検索結果の URL を突き合わせるための正規化。
+// 表記ゆれ（www の有無、ホストの大文字小文字、日本語パスのパーセントエンコード、
+// 末尾の /、utm_* の追跡用パラメータ）を吸収し、それ以外（パス・クエリ）は区別する。
+function normalizeUrl(url: string): string {
+  try {
+    const u = new URL(url.replace(/\\([()])/g, "$1"));
+    for (const key of [...u.searchParams.keys()]) {
+      if (key.startsWith("utm_")) u.searchParams.delete(key);
+    }
+    let path = u.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // 不正なエスケープはそのまま比べる
+    }
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    return `${host}${path.replace(/\/$/, "")}${u.search}`;
+  } catch {
+    return url;
+  }
+}
+
+// 本文中の Markdown リンク [テキスト](URL) の URL（正規化済み）
+function linkedUrls(text: string): Set<string> {
+  const urls = new Set<string>();
+  // URL の中の \( \) のエスケープと、対になった ( ) はリンクの終わりとみなさない
+  for (const m of text.matchAll(/\]\((https?:\/\/(?:\\.|\([^\s()]*\)|[^\s()\\])+)\)/g)) {
+    urls.add(normalizeUrl(m[1]));
+  }
+  return urls;
+}
 
 // 出典リンクの表示名: タイトル（長ければ短縮）→ なければドメイン
 function linkLabel(c: Citation): string {
@@ -229,12 +268,31 @@ export async function POST(req: Request) {
       model: MODEL,
       stream: true,
       max_tokens: 4000,
-      reasoning: { effort: "low" },
+      reasoning: { effort: REASONING_EFFORT },
       // 行政相談は個人情報を含みうるため、入力を学習・保存に使うプロバイダーへはルーティングしない
       provider: { data_collection: "deny" },
       messages: [{ role: "system", content: systemPrompt(mode, easyJapanese) }, ...messages],
       ...(WEB_SEARCH
-        ? { plugins: [{ id: "web", include_domains: INCLUDE_DOMAINS }] }
+        ? {
+            tools: [
+              {
+                type: "openrouter:web_search",
+                parameters: {
+                  // サブドメインも対象になる。"*.go.jp" のようなワイルドカードは
+                  // OpenAI の検索が "Invalid domain" で拒否するため渡さない
+                  // go.jp / lg.jp と、lg.jp 以外のドメインの自治体公式サイト（全国分）
+                  allowed_domains: SEARCH_DOMAINS,
+                  // OpenAI の検索は allowed_domains が 100 件までで、超えると 400 になる。
+                  // 900 件以上を渡すため、件数の上限がない Exa を明示する
+                  engine: "exa",
+                  max_results: 5,
+                  // 調べ直しは 3 回まで（費用と待ち時間の上限）
+                  max_uses: 3,
+                  max_total_results: 15,
+                },
+              },
+            ],
+          }
         : {}),
     }),
   });
@@ -260,6 +318,7 @@ export async function POST(req: Request) {
     async start(controller) {
       let buffer = "";
       const citations = new Map<string, Citation>();
+      let answer = "";
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -305,19 +364,26 @@ export async function POST(req: Request) {
               if (
                 a.type === "url_citation" &&
                 url &&
-                isAllowedUrl(url) &&
+                isOfficialUrl(url) &&
                 !citations.has(url)
               ) {
                 citations.set(url, { url, title: a.url_citation?.title });
               }
             }
-            if (delta?.content) controller.enqueue(encoder.encode(delta.content));
+            if (delta?.content) {
+              answer += delta.content;
+              controller.enqueue(encoder.encode(delta.content));
+            }
           }
         }
 
-        // 検索で参照したページを末尾に出典としてコンパクトに付ける
-        if (citations.size > 0) {
-          const list = [...citations.values()]
+        // 検索で見たページのうち、本文で実際にリンクしたものだけを末尾に出典として付ける。
+        // 検索結果をそのまま並べると、回答と関係のないページ（試験問題や教材など）が
+        // 出典として表示されてしまうため。
+        const linked = linkedUrls(answer);
+        const used = [...citations.values()].filter((c) => linked.has(normalizeUrl(c.url)));
+        if (used.length > 0) {
+          const list = used
             .slice(0, 3)
             .map((c) => `[${linkLabel(c)}](${c.url})`)
             .join(" · ");

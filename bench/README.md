@@ -30,6 +30,7 @@ python3 bench/compare.py bench/results/<A> bench/results/<B>   # A→B で問題
 | ばらつきを見る | `--repeat 3` (同じ質問を 3 回ずつ) |
 | 本体アプリを測る | `configs/app_local.json` (API の形に合わせて `body_template` / `answer_path` を編集) |
 | 自己紹介を測る | `configs/app_local_about.json` (本体アプリに「あなたは誰？」「無料？」などを聞く。`npm run dev` で起動しておく) |
+| 隠れた問題に気づけるかを測る | `configs/app_local_hidden.json` (「時給1,250円で東京でバイトを始めた」のような近況報告や、調べて計算しないと答えが出ない相談。`npm run dev` で起動しておく) |
 
 ## 構成
 
@@ -37,6 +38,7 @@ python3 bench/compare.py bench/results/<A> bench/results/<B>   # A→B で問題
 bench/
   questions/gov_basic.jsonl   質問セット (1 行 1 問: 質問・参考解答・必須ポイント・NG 内容)
   questions/about_bot.jsonl   ボット自身 (名前・目的・運営者・利用料・できること) についての質問セット
+  questions/hidden_issues.jsonl 近況報告の形をした相談や、調べて計算しないと答えが出ない相談のセット (隠れた問題に気づけるか)
   prompts/                    システムプロンプトの版 (v1_simple → v2_grounded → …)
   configs/                    実験設定 (target = 何に答えさせるか, judge = 誰が採点するか)
   results/<日時>_<名前>/       実行結果 (config.json / results.jsonl / summary.json / summary.md)
