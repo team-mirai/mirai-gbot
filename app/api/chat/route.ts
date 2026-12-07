@@ -282,6 +282,9 @@ export async function POST(req: Request) {
                   // OpenAI の検索が "Invalid domain" で拒否するため渡さない
                   // go.jp / lg.jp と、lg.jp 以外のドメインの自治体公式サイト（全国分）
                   allowed_domains: SEARCH_DOMAINS,
+                  // OpenAI の検索は allowed_domains が 100 件までで、超えると 400 になる。
+                  // 900 件以上を渡すため、件数の上限がない Exa を明示する
+                  engine: "exa",
                   max_results: 5,
                   // 調べ直しは 3 回まで（費用と待ち時間の上限）
                   max_uses: 3,
