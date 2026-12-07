@@ -410,6 +410,10 @@ export default function Home() {
             <FuriganaText text="24 時間いつでも、日本語以外の言語でもご相談いただけます。" />
             <br />
             <FuriganaText text="AI の回答には誤りが含まれる場合があります。個人情報は入力しないでください。" />
+            <br />
+            <a href="https://github.com/team-mirai/mirai-gbot">
+              <FuriganaText text="GitHub でソースコードを見る" />
+            </a>
           </div>
         </footer>
       </div>

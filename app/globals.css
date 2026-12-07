@@ -746,6 +746,12 @@ body {
   background: var(--color-neutral-solid-gray-900);
 }
 
+.footer a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* トップ → チャットの切り替え */
 .container {
   animation: fade-up 0.3s ease-out;
