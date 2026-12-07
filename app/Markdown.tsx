@@ -93,7 +93,7 @@ function withBreaks(lines: string[], keyPrefix: string): ReactNode[] {
 
 type Block =
   | { type: "p"; lines: string[] }
-  | { type: "h"; text: string }
+  | { type: "h"; level: number; text: string }
   | { type: "ul" | "ol"; items: string[]; start: number }
   | { type: "quote"; lines: string[] }
   | { type: "code"; text: string }
@@ -125,9 +125,9 @@ function parseBlocks(src: string): Block[] {
       i++;
       continue;
     }
-    const h = line.match(/^\s*#{1,6}\s+(.*)$/);
+    const h = line.match(/^\s*(#{1,6})\s+(.*)$/);
     if (h) {
-      blocks.push({ type: "h", text: h[1].replace(/\s+#+\s*$/, "") });
+      blocks.push({ type: "h", level: h[1].length, text: h[2].replace(/\s+#+\s*$/, "") });
       i++;
       continue;
     }
@@ -180,7 +180,7 @@ export function Markdown({ text }: { text: string }) {
             return <p key={i}>{withBreaks(b.lines, k)}</p>;
           case "h":
             return (
-              <p key={i}>
+              <p key={i} className={b.level <= 3 ? "md-heading" : undefined}>
                 <strong>{renderInline(b.text, k)}</strong>
               </p>
             );

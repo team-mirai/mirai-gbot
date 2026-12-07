@@ -365,6 +365,11 @@ body {
 }
 
 /* アシスタント回答の Markdown 表示 */
+.md > .md-heading {
+  font-size: 1.2em;
+  margin: 1em 0 0.75em;
+}
+
 .md > :first-child {
   margin-top: 0;
 }
