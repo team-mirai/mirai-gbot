@@ -19,6 +19,9 @@ const BASE_MODEL = process.env.OPENROUTER_MODEL ?? "openai/gpt-6-luna";
 // 検索するかどうかと検索語はモデルが決め、見つからなければ語を変えて調べ直せる。
 // OPENROUTER_WEB_SEARCH=false で無効化できる（既定は有効）。
 const WEB_SEARCH = process.env.OPENROUTER_WEB_SEARCH !== "false";
+// モデルの考える量。既定は low（安く速い）。medium にすると、ユーザーに「間違っていない？」と
+// 押されたときに計算し直して答えを保てることが増える（そのぶん遅く、費用も増える）。
+const REASONING_EFFORT = process.env.OPENROUTER_REASONING_EFFORT ?? "low";
 // 互換のため、モデル名に ":online" が付いていたら外す（検索はプラグインで明示的に設定する）
 const MODEL = BASE_MODEL.replace(/:online$/, "");
 
@@ -81,6 +84,7 @@ function scopeRules() {
     "- 検索で目的の情報が見つからなければ、語を変えて調べ直す（「東京都 最低賃金 2026」→「東京労働局 最低賃金 改正」など、最大 3 回）。調べ直しても見つからないときだけ「確認できませんでした」と伝える。",
     "- 答えを出すのに計算が要るときは自分で計算する。月収を年収に直す、今日の日付から期限まであと何日かを数える、対象になる費用だけを足して基準額と比べる、など。",
     "- 問題があれば、それを最初の一文で伝え、相談先（例: 労働基準監督署、総合労働相談コーナー、市区町村の窓口）を添える。問題がなければ、短く応じるだけでよい。数字を比べて問題がないのに、問題があるかのように書かない。",
+    "- ユーザーに「間違っている」「〜ではないか」と言われたら、謝る前に、元の答えを調べ直して計算し直す。結論が元の答えと同じなら「確認しましたが、先ほどの答えのとおりです」と根拠の数字を示して伝え、謝ったり「誤りでした」と言ったりしない。計算し直して結論が変わったときだけ、どこが誤りだったかを示して訂正する。",
     "対応範囲外になるのは、法律・制度・行政に関わる事実が発言にまったく含まれないときだけです（例: 飲食店のおすすめ、創作、プログラミング、一般的な知識問題、天気の話）。迷う場合は範囲内として、行政に関わる部分に答えてください。",
     "対応範囲外の発言には「申し訳ありませんが、そのご質問はスコープ外のためお答えできません。私は行政相談用のチャットボットですので、行政手続きや公的制度などについてご相談ください。」という趣旨を短く伝えるだけにし、中身には答えず、Web 検索もしないでください。",
   ];
@@ -160,6 +164,16 @@ function systemPrompt(mode: Mode, easyJapanese = false) {
 
 type Citation = { url: string; title?: string };
 
+// 本文に同じページへのリンクがあるかを見るための URL の比較キー（クエリと末尾の / を除く）
+function urlKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname.replace(/\/$/, "")}`;
+  } catch {
+    return url;
+  }
+}
+
 // 出典リンクの表示名: タイトル（長ければ短縮）→ なければドメイン
 function linkLabel(c: Citation): string {
   const clean = (c.title ?? "").replace(/[\[\]\n]/g, " ").trim();
@@ -238,7 +252,7 @@ export async function POST(req: Request) {
       model: MODEL,
       stream: true,
       max_tokens: 4000,
-      reasoning: { effort: "low" },
+      reasoning: { effort: REASONING_EFFORT },
       // 行政相談は個人情報を含みうるため、入力を学習・保存に使うプロバイダーへはルーティングしない
       provider: { data_collection: "deny" },
       messages: [{ role: "system", content: systemPrompt(mode, easyJapanese) }, ...messages],
@@ -282,6 +296,7 @@ export async function POST(req: Request) {
     async start(controller) {
       let buffer = "";
       const citations = new Map<string, Citation>();
+      let answer = "";
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -333,13 +348,19 @@ export async function POST(req: Request) {
                 citations.set(url, { url, title: a.url_citation?.title });
               }
             }
-            if (delta?.content) controller.enqueue(encoder.encode(delta.content));
+            if (delta?.content) {
+              answer += delta.content;
+              controller.enqueue(encoder.encode(delta.content));
+            }
           }
         }
 
-        // 検索で参照したページを末尾に出典としてコンパクトに付ける
-        if (citations.size > 0) {
-          const list = [...citations.values()]
+        // 検索で見たページのうち、本文で実際にリンクしたものだけを末尾に出典として付ける。
+        // 検索結果をそのまま並べると、回答と関係のないページ（試験問題や教材など）が
+        // 出典として表示されてしまうため。
+        const used = [...citations.values()].filter((c) => answer.includes(urlKey(c.url)));
+        if (used.length > 0) {
+          const list = used
             .slice(0, 3)
             .map((c) => `[${linkLabel(c)}](${c.url})`)
             .join(" · ");
