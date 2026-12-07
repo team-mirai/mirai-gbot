@@ -7,7 +7,7 @@ import {
   rateLimit,
   safeCitationUrl,
 } from "./guard";
-import { BASE_DOMAINS, isOfficialUrl, municipalDomainsIn } from "./official-domains";
+import { BASE_DOMAINS, SEARCH_DOMAINS, isOfficialUrl } from "./official-domains";
 import { BLOCKED_REPLY, BLOCKED_TOPIC_RULE, mentionsBlockedTopic } from "./blocked";
 
 export const runtime = "nodejs";
@@ -280,13 +280,8 @@ export async function POST(req: Request) {
                 parameters: {
                   // サブドメインも対象になる。"*.go.jp" のようなワイルドカードは
                   // OpenAI の検索が "Invalid domain" で拒否するため渡さない
-                  // 会話に出てきた自治体の公式ドメイン（lg.jp 以外）も足す
-                  allowed_domains: [
-                    ...BASE_DOMAINS,
-                    ...municipalDomainsIn(
-                      messages.filter((m) => m.role === "user").map((m) => m.content),
-                    ),
-                  ],
+                  // go.jp / lg.jp と、lg.jp 以外のドメインの自治体公式サイト（全国分）
+                  allowed_domains: SEARCH_DOMAINS,
                   max_results: 5,
                   // 調べ直しは 3 回まで（費用と待ち時間の上限）
                   max_uses: 3,
