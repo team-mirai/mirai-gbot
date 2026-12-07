@@ -7,6 +7,7 @@ import {
   rateLimit,
   safeCitationUrl,
 } from "./guard";
+import { BASE_DOMAINS, isOfficialUrl, municipalDomainsIn } from "./official-domains";
 import { BLOCKED_REPLY, BLOCKED_TOPIC_RULE, mentionsBlockedTopic } from "./blocked";
 
 export const runtime = "nodejs";
@@ -25,25 +26,6 @@ const REASONING_EFFORT = process.env.OPENROUTER_REASONING_EFFORT ?? "medium";
 // 互換のため、モデル名に ":online" が付いていたら外す（検索は openrouter:web_search ツールで設定する）
 const MODEL = BASE_MODEL.replace(/:online$/, "");
 
-// 検索対象にするドメイン（政府・自治体の公式ドメインのみ）。
-// go.jp: 中央省庁など政府機関、lg.jp: 地方公共団体。
-// 環境変数 SEARCH_ALLOWED_DOMAINS（カンマ区切り）で上書きできる。
-const ALLOWED_DOMAINS = (process.env.SEARCH_ALLOWED_DOMAINS ?? "go.jp,lg.jp")
-  .split(",")
-  .map((d) => d.trim().toLowerCase().replace(/^\*\./, ""))
-  .filter(Boolean);
-
-
-// URL が許可ドメイン（またはそのサブドメイン）かどうか
-function isAllowedUrl(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  return ALLOWED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
-}
 
 // ボット自身についての情報。「あなたは誰？」「無料？」「何ができる？」などにはこれだけを根拠に答えさせる。
 const BOT_PROFILE = [
@@ -115,7 +97,7 @@ function chatPrompt() {
     "- 全部を一度に説明しようとせず、要点だけ答えて、必要なら「〇〇についても詳しく話しましょうか？」と続きを聞く。",
     "- ユーザーが詳しい説明・一覧・手順などを明示的に求めたときだけ、長めに答えてよい。",
     WEB_SEARCH
-      ? `Web 検索は政府・自治体の公式サイト（${ALLOWED_DOMAINS.join(" / ")} ドメイン）だけを対象にしています。Web 検索結果が与えられた場合、最新の事実や数値はそれを根拠に答えてください。出典として示してよいのはこれらの公式サイトだけです。それ以外のサイト（民間のまとめサイト・ブログ・ニュースサイト等）を出典として示したり、そこにある情報を根拠にしたりしないでください。`
+      ? `Web 検索は政府・自治体の公式サイト（${BASE_DOMAINS.join(" / ")} ドメインと、自治体の公式ドメイン）だけを対象にしています。Web 検索結果が与えられた場合、最新の事実や数値はそれを根拠に答えてください。出典として示してよいのはこれらの公式サイトだけです。それ以外のサイト（民間のまとめサイト・ブログ・ニュースサイト等）を出典として示したり、そこにある情報を根拠にしたりしないでください。`
       + "出典は本文中に [サイト名](URL) の形で 1〜2 個だけ添え、URL をそのまま貼らないでください。検索結果で確認できないことは推測と明示してください。"
       : "",
   ];
@@ -148,7 +130,7 @@ function supportPrompt() {
     "## 緊急時",
     "- 食べるものがない、住む場所を失いそう、DV・虐待、命の危険や「死にたい」といった訴えがある場合は、聞き取りより先に、すぐ相談できる窓口（自治体の福祉窓口、自立相談支援機関、#8008 DV相談ナビ、189 児童相談所虐待対応ダイヤル、よりそいホットライン 0120-279-338、いのちの電話 など。番号は最新情報で確認）を案内する。命の危険が迫っている場合は 110 番・119 番を案内する。",
     WEB_SEARCH
-      ? `Web 検索は政府・自治体の公式サイト（${ALLOWED_DOMAINS.join(" / ")} ドメイン）だけを対象にしています。出典として示してよいのはこれらの公式サイトだけです。`
+      ? `Web 検索は政府・自治体の公式サイト（${BASE_DOMAINS.join(" / ")} ドメインと、自治体の公式ドメイン）だけを対象にしています。出典として示してよいのはこれらの公式サイトだけです。`
         + "Web 検索結果が与えられた場合、制度の要件・金額・申請期限はそれを根拠に書いてください。出典は [サイト名](URL) の形で添え、URL をそのまま貼らないでください。検索結果で確認できないことは推測と明示してください。"
       : "Web 検索が使えないため、金額・期限などは古い可能性があることを案内の最後に明記し、必ず申請先で最新情報を確認するよう伝えてください。",
   ];
@@ -298,7 +280,13 @@ export async function POST(req: Request) {
                 parameters: {
                   // サブドメインも対象になる。"*.go.jp" のようなワイルドカードは
                   // OpenAI の検索が "Invalid domain" で拒否するため渡さない
-                  allowed_domains: ALLOWED_DOMAINS,
+                  // 会話に出てきた自治体の公式ドメイン（lg.jp 以外）も足す
+                  allowed_domains: [
+                    ...BASE_DOMAINS,
+                    ...municipalDomainsIn(
+                      messages.filter((m) => m.role === "user").map((m) => m.content),
+                    ),
+                  ],
                   max_results: 5,
                   // 調べ直しは 3 回まで（費用と待ち時間の上限）
                   max_uses: 3,
@@ -378,7 +366,7 @@ export async function POST(req: Request) {
               if (
                 a.type === "url_citation" &&
                 url &&
-                isAllowedUrl(url) &&
+                isOfficialUrl(url) &&
                 !citations.has(url)
               ) {
                 citations.set(url, { url, title: a.url_citation?.title });
