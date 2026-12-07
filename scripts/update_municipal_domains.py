@@ -5,8 +5,9 @@ go.jp / lg.jp 以外のドメインで公式サイトを運営している自治
 
 - 出典: Wikidata（CC0）の「全国地方公共団体コード」(P429) と「公式ウェブサイト」(P856)
 - JPRS が地方公共団体にしか登録を認めない形のドメインだけを残す
-  （pref.○○.jp / city.○○.jp / city|town|vill.○○.△△.jp）。Wikidata には観光協会や
-  翻訳サービスの URL が公式サイトとして入っていることがあるため
+  （pref.<都道府県>.jp / city.<政令指定都市>.jp / city|town|vill.○○.<都道府県>.jp）。
+  Wikidata には観光協会や翻訳サービスの URL が公式サイトとして入っていることがあり、
+  誰でも編集できるため
 - 政令市の区は市と同じドメインなので入れない（東京 23 区は入れる）
 - DNS で引けないドメインは外す
 
@@ -35,9 +36,24 @@ SELECT ?code ?label ?site WHERE {
 }
 """
 
-# 地方公共団体ドメイン名の形（JPRS の属性型・地域型 JP ドメイン名の規則による）
+# 地方公共団体ドメイン名の形（JPRS の地域型 JP ドメイン名の規則による）。
+# pref.<都道府県>.jp、city.<政令指定都市>.jp、city|town|vill.<名前>.<都道府県>.jp。
+# <都道府県>・<政令指定都市> は決まったラベルに限る（任意の汎用 JP ドメイン foo.jp の持ち主が
+# 作れる city.foo.jp や、town.foo.co.jp を通さないため）。
+PREF_LABELS = (
+    "hokkaido aomori iwate miyagi akita yamagata fukushima ibaraki tochigi gunma saitama chiba "
+    "tokyo kanagawa niigata toyama ishikawa fukui yamanashi nagano gifu shizuoka aichi mie shiga "
+    "kyoto osaka hyogo nara wakayama tottori shimane okayama hiroshima yamaguchi tokushima kagawa "
+    "ehime kochi fukuoka saga nagasaki kumamoto oita miyazaki kagoshima okinawa"
+).split()
+DESIGNATED_CITY_LABELS = (
+    "sapporo sendai saitama chiba kawasaki yokohama sagamihara niigata shizuoka hamamatsu nagoya "
+    "kyoto osaka sakai kobe okayama hiroshima kitakyushu fukuoka kumamoto"
+).split()
 LOCAL_GOV_DOMAIN = re.compile(
-    r"^(?:pref\.[a-z0-9-]+\.jp|city\.[a-z0-9-]+\.jp|(?:city|town|vill)\.[a-z0-9-]+\.[a-z]+\.jp)$"
+    rf"^(?:pref\.(?:{'|'.join(PREF_LABELS)})\.jp"
+    rf"|city\.(?:{'|'.join(DESIGNATED_CITY_LABELS)})\.jp"
+    rf"|(?:city|town|vill)\.[a-z0-9-]+\.(?:{'|'.join(PREF_LABELS)})\.jp)$"
 )
 
 PREFECTURES = [
